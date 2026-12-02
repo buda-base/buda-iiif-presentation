@@ -8,6 +8,7 @@ import org.apache.http.client.methods.HttpGet;
 import org.apache.http.impl.client.CloseableHttpClient;
 import org.apache.http.impl.client.HttpClients;
 
+import io.bdrc.auth.AuthProps;
 import io.bdrc.iiif.presentation.AppConstants;
 
 final class LdsHttpClient {
@@ -28,6 +29,10 @@ final class LdsHttpClient {
     }
 
     static CloseableHttpResponse execute(final HttpGet request) throws IOException {
+        final String priorityToken = AuthProps.getProperty("ldspdiPriorityToken");
+        if (priorityToken != null && !priorityToken.isEmpty()) {
+            request.setHeader("X-BDRC-Priority-Token", priorityToken);
+        }
         return CLIENT.execute(request);
     }
 }
