@@ -1,5 +1,6 @@
 package io.bdrc.iiif.presentation.exceptions;
 
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -13,6 +14,8 @@ public class IIIFAPIExceptionHandler {
 	@ExceptionHandler(value = { BDRCAPIException.class })
 	public ResponseEntity<ErrorMessage> handleAnyException(BDRCAPIException ex, WebRequest request) {
 		ErrorMessage err = new ErrorMessage(ex);
-		return new ResponseEntity<ErrorMessage>(err, new HttpHeaders(), HttpStatus.resolve(ex.status));
+		final HttpHeaders headers = new HttpHeaders();
+		headers.setCacheControl(CacheControl.noStore());
+		return new ResponseEntity<ErrorMessage>(err, headers, HttpStatus.resolve(ex.status));
 	}
 }

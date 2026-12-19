@@ -24,6 +24,10 @@ public class GeoLocation {
 	private static DatabaseReader dbReader = getDbReader();
 
 	public static DatabaseReader getDbReader() {
+		if (DBLocation == null) {
+			log.error("geolite_countryDB is not configured, all viewers will be considered in China");
+			return null;
+		}
 		try {
 			File database = new File(DBLocation);
 			return new DatabaseReader.Builder(database).withCache(new JCSNodeCache()).build();
@@ -34,6 +38,8 @@ public class GeoLocation {
 	}
 
 	public static String getCountryCode(String ip) {
+		if (ip == null || dbReader == null)
+			return null;
 		try {
 			final InetAddress ipAddress = InetAddress.getByName(ip);
 			final CountryResponse response = dbReader.country(ipAddress);
@@ -51,7 +57,6 @@ public class GeoLocation {
 	}
 
 	public static boolean isFromChina(HttpServletRequest request) {
-		final String addr = request.getHeader(HEADER_NAME);
-		return isFromChina(addr);
+		return ViewerRegion.isInChina(request);
 	}
 }

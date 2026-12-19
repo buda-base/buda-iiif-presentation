@@ -5,17 +5,22 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.util.Properties;
 
+import javax.servlet.DispatcherType;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.boot.web.servlet.support.SpringBootServletInitializer;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.ComponentScan;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Primary;
 import org.springframework.context.event.EventListener;
+import org.springframework.core.Ordered;
 
 import io.bdrc.auth.AuthProps;
 import io.bdrc.auth.rdf.RdfAuthModel;
@@ -75,6 +80,14 @@ public class SpringBootIIIFPres extends SpringBootServletInitializer {
             }
         }
         return false;
+    }
+
+    @Bean
+    public FilterRegistrationBean<CommonHeadersFilter> commonHeadersFilter() {
+        final FilterRegistrationBean<CommonHeadersFilter> reg = new FilterRegistrationBean<>(new CommonHeadersFilter());
+        reg.setOrder(Ordered.HIGHEST_PRECEDENCE);
+        reg.setDispatcherTypes(DispatcherType.REQUEST, DispatcherType.ERROR);
+        return reg;
     }
 
     @EventListener(ApplicationReadyEvent.class)

@@ -142,8 +142,7 @@ public class TokenController {
         final String ipAddress = request.getHeader(GeoLocation.HEADER_NAME);
         rootNode.put("ip", ipAddress);
         rootNode.put("subscriber", Subscribers.getCachedSubscriber(ipAddress));
-        String test = GeoLocation.getCountryCode(ipAddress);
-        rootNode.put("inChina", test == null || "CN".equalsIgnoreCase(test));
+        rootNode.put("inChina", ViewerRegion.isInChina(request));
         rootNode.put("isAdmin", acc.getUserProfile().isAdmin());
         
         return new ResponseEntity<String>(mapper.writeValueAsString(rootNode),

@@ -4,7 +4,6 @@ import static io.bdrc.iiif.presentation.AppConstants.GENERIC_APP_ERROR_CODE;
 
 import java.io.File;
 import java.io.IOException;
-import java.io.OutputStream;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -21,7 +20,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -30,8 +28,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RestController;
-import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import de.digitalcollections.iiif.model.sharedcanvas.Canvas;
@@ -40,9 +38,8 @@ import de.digitalcollections.iiif.model.sharedcanvas.Manifest;
 import io.bdrc.auth.AccessInfo;
 import io.bdrc.auth.AccessInfo.AccessLevel;
 import io.bdrc.auth.AccessInfoAuthImpl;
-import io.bdrc.auth.AuthProps;
-import io.bdrc.auth.model.User;
 import io.bdrc.auth.rdf.RdfAuthModel;
+import io.bdrc.iiif.presentation.HttpCachePolicy.Scope;
 import io.bdrc.iiif.presentation.exceptions.BDRCAPIException;
 import io.bdrc.iiif.presentation.resmodels.AccessType;
 import io.bdrc.iiif.presentation.resmodels.BVM;
@@ -72,6 +69,7 @@ public class IIIFPresentationService {
 
     private static final Logger logger = LoggerFactory.getLogger(IIIFPresentationService.class);
     static final int ACCESS_CONTROL_MAX_AGE_IN_SECONDS = 24 * 60 * 60;
+    static final ObjectMapper IMAGELIST_MAPPER = new ObjectMapper();
 
     @Autowired
     MeterRegistry registry;
@@ -79,7 +77,8 @@ public class IIIFPresentationService {
     // no robots on manifests
     @RequestMapping(value = "/robots.txt", method = RequestMethod.GET, produces = MediaType.TEXT_PLAIN_VALUE)
     public ResponseEntity<String> getRobots(HttpServletResponse response) {
-        return ResponseEntity.ok("User-agent: *\nDisallow: /");
+        return ResponseEntity.ok().cacheControl(CacheControl.maxAge(1, TimeUnit.DAYS).cachePublic())
+                .body("User-agent: *\nDisallow: /");
     }
 
     @RequestMapping(value = "/clearcache", method = RequestMethod.POST, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
@@ -126,7 +125,7 @@ public class IIIFPresentationService {
     }
 
     @RequestMapping(value = "/collection/{identifier}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getCollectionNoVer(@PathVariable String identifier,
+    public ResponseEntity<byte[]> getCollectionNoVer(@PathVariable String identifier,
             HttpServletRequest request, HttpServletResponse resp) throws BDRCAPIException {
         return getCollection(identifier, "", request, resp);
     }
@@ -134,12 +133,11 @@ public class IIIFPresentationService {
     public static boolean isInChina(HttpServletRequest request) {
         if (SpringBootIIIFPres.isInChina())
             return true;
-        final String test = GeoLocation.getCountryCode(request.getHeader(GeoLocation.HEADER_NAME));
-        return test == null || "CN".equalsIgnoreCase(test);
+        return ViewerRegion.isInChina(request);
     }
 
     @RequestMapping(value = "/{version:.+}/collection/{identifier}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getCollection(@PathVariable String identifier,
+    public ResponseEntity<byte[]> getCollection(@PathVariable String identifier,
             @PathVariable String version, HttpServletRequest request, HttpServletResponse resp)
             throws BDRCAPIException {
         resp.setContentType("application/json;charset=UTF-8");
@@ -219,28 +217,22 @@ public class IIIFPresentationService {
             al = AccessLevel.NOACCESS;
         if (al == AccessLevel.MIXED || al == AccessLevel.NOACCESS) {
             Metrics.counter("exit.status", "result", acc.isLogged() ? "403" : "401").increment();
-            return ResponseEntity.status(acc.isLogged() ? 403 : 401).cacheControl(CacheControl.noCache())
-                    .body(getStream("Insufficient rights"));
+            return ResponseEntity.status(acc.isLogged() ? 403 : 401).cacheControl(CacheControl.noStore())
+                    .body(toBytes("Insufficient rights"));
         }
-        int maxAgeSeconds = Integer.parseInt(AuthProps.getProperty("max-age")) / 1000;
         Collection coll = CollectionService.getCollectionForIdentifier(id, continuous);
-        if (access == AccessType.OPEN) {
-            return ResponseEntity.ok().cacheControl(CacheControl.maxAge(maxAgeSeconds, TimeUnit.SECONDS).cachePublic())
-                    .body(getStream(coll));
-        } else {
-            return ResponseEntity.ok().cacheControl(CacheControl.maxAge(maxAgeSeconds, TimeUnit.SECONDS).cachePrivate())
-                    .body(getStream(coll));
-        }
+        final Scope scope = HttpCachePolicy.scopeFor(access, statusShortName, restrictedInChina);
+        return HttpCachePolicy.ok(toBytes(coll), scope, request);
     }
 
     @RequestMapping(value = "/{identifier}/manifest", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getManifestNoVer(@PathVariable String identifier,
+    public ResponseEntity<byte[]> getManifestNoVer(@PathVariable String identifier,
             HttpServletRequest req, HttpServletResponse resp) throws BDRCAPIException {
         return getManifest(identifier, "", req, resp);
     }
 
     @RequestMapping(value = "/{version:.+}/{identifier}/manifest", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getManifest(@PathVariable String identifier,
+    public ResponseEntity<byte[]> getManifest(@PathVariable String identifier,
             @PathVariable String version, HttpServletRequest req, HttpServletResponse resp) throws BDRCAPIException {
         resp.setContentType("application/json;charset=UTF-8");
         String cont = req.getParameter("continuous");
@@ -288,8 +280,8 @@ public class IIIFPresentationService {
             if (wo != null)
                 volumeId = wo.firstImageGroupQname;
             if (volumeId == null) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noCache())
-                        .body(getStream("\"Cannot find volume ID\""));
+                return ResponseEntity.status(HttpStatus.NOT_FOUND).cacheControl(CacheControl.noStore())
+                        .body(toBytes("\"Cannot find volume ID\""));
             }
         }
         ImageGroupInfo vi;
@@ -300,8 +292,8 @@ public class IIIFPresentationService {
         }
         logger.debug("for {} got ImageGroupInfo {}", identifier, vi);
         if (vi.restrictedInChina && GeoLocation.isFromChina(req)) {
-            return ResponseEntity.status(HttpStatus.resolve(403)).cacheControl(CacheControl.noCache())
-                    .body(getStream("Insufficient rights"));
+            return ResponseEntity.status(HttpStatus.resolve(403)).cacheControl(CacheControl.noStore())
+                    .varyBy(ViewerRegion.REGION_HEADER).body(toBytes("Insufficient rights"));
         }
         AccessInfo acc = (AccessInfo) req.getAttribute("access");
         logger.debug("Getting access from request {}", acc);
@@ -316,13 +308,13 @@ public class IIIFPresentationService {
             al = AccessLevel.NOACCESS;
         if (al == AccessLevel.MIXED || al == AccessLevel.NOACCESS) {
             return ResponseEntity.status(HttpStatus.resolve(acc.isLogged() ? 403 : 401))
-                    .cacheControl(CacheControl.noCache()).body(getStream("Insufficient rights"));
+                    .cacheControl(CacheControl.noStore()).body(toBytes("Insufficient rights"));
         }
+        final Scope scope = HttpCachePolicy.scopeFor(vi.access, statusShortName, vi.restrictedInChina);
         if (vi.iiifManifestUri != null) {
             logger.info("redirect manifest request for ID {} to {}", identifier, vi.iiifManifestUri.toString());
-            HttpHeaders responseHeaders = new HttpHeaders();
-            responseHeaders.add("Location", vi.iiifManifestUri.toString());
-            return new ResponseEntity<StreamingResponseBody>(responseHeaders, HttpStatus.resolve(302));
+            return HttpCachePolicy.apply(ResponseEntity.status(HttpStatus.FOUND), scope, req)
+                    .location(vi.iiifManifestUri).build();
         }
         if (wo == null && vi.instanceUri != null && (id.getSubType() == Identifier.MANIFEST_ID_VOLUMEID_OUTLINE
                 || id.getSubType() == Identifier.MANIFEST_ID_WORK_IN_VOLUMEID_OUTLINE)) {
@@ -356,27 +348,17 @@ public class IIIFPresentationService {
         // sure that we get the part asked by the user
         final Manifest resmanifest = ManifestService.getManifestForIdentifier(isAdmin, id, vi, continuous, volumeId,
                 al == AccessLevel.FAIR_USE, rootPart, acc.isLogged());
-        if (vi.access == AccessType.OPEN) {
-            return ResponseEntity.status(HttpStatus.OK)
-                    .cacheControl(CacheControl
-                            .maxAge(Long.parseLong(AuthProps.getProperty("max-age")), TimeUnit.SECONDS).cachePublic())
-                    .body(getStream(resmanifest));
-        } else {
-            return ResponseEntity.status(HttpStatus.OK)
-                    .cacheControl(CacheControl
-                            .maxAge(Long.parseLong(AuthProps.getProperty("max-age")), TimeUnit.SECONDS).cachePrivate())
-                    .body(getStream(resmanifest));
-        }
+        return HttpCachePolicy.ok(toBytes(resmanifest), scope, req);
     }
 
     @RequestMapping(value = "/{identifier}/canvas/{filename}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getCanvasNoVer(@PathVariable String identifier,
+    public ResponseEntity<byte[]> getCanvasNoVer(@PathVariable String identifier,
             @PathVariable String filename, HttpServletRequest req, HttpServletResponse resp) throws BDRCAPIException {
         return getCanvas(identifier, "", filename, req, resp);
     }
 
     @RequestMapping(value = "/{version:.+}/{identifier}/canvas/{filename}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getCanvas(@PathVariable String identifier,
+    public ResponseEntity<byte[]> getCanvas(@PathVariable String identifier,
             @PathVariable String version, @PathVariable String filename, HttpServletRequest req,
             HttpServletResponse resp) throws BDRCAPIException {
         resp.setContentType("application/json;charset=UTF-8");
@@ -393,8 +375,8 @@ public class IIIFPresentationService {
             throw new BDRCAPIException(500, AppConstants.GENERIC_IDENTIFIER_ERROR, e1);
         } // not entirely sure about the false
         if (vi.restrictedInChina && GeoLocation.isFromChina(req)) {
-            return ResponseEntity.status(HttpStatus.resolve(403)).cacheControl(CacheControl.noCache())
-                    .body(getStream("Insufficient rights"));
+            return ResponseEntity.status(HttpStatus.resolve(403)).cacheControl(CacheControl.noStore())
+                    .varyBy(ViewerRegion.REGION_HEADER).body(toBytes("Insufficient rights"));
         }
         AccessInfo acc = (AccessInfo) req.getAttribute("access");
         if (acc == null)
@@ -406,11 +388,11 @@ public class IIIFPresentationService {
             al = AccessLevel.NOACCESS;
         if (al == AccessLevel.MIXED || al == AccessLevel.NOACCESS) {
             return ResponseEntity.status(HttpStatus.resolve(acc.isLogged() ? 403 : 401))
-                    .cacheControl(CacheControl.noCache()).body(getStream("Insufficient rights"));
+                    .cacheControl(CacheControl.noStore()).body(toBytes("Insufficient rights"));
         }
         if (vi.iiifManifestUri != null) {
-            return ResponseEntity.status(HttpStatus.resolve(404)).cacheControl(CacheControl.noCache())
-                    .body(getStream("\"Cannot serve canvas for external manifests\""));
+            return ResponseEntity.status(HttpStatus.resolve(404)).cacheControl(CacheControl.noStore())
+                    .body(toBytes("\"Cannot serve canvas for external manifests\""));
         }
         ImageInfoList imageInfoList;
         try {
@@ -427,27 +409,18 @@ public class IIIFPresentationService {
             if (imgSeqNum > (AppConstants.FAIRUSE_PAGES_S + vi.pagesIntroTbrc)
                     && imgSeqNum < (imageInfoList.size() - AppConstants.FAIRUSE_PAGES_E)) {
                 return ResponseEntity.status(HttpStatus.resolve(acc.isLogged() ? 403 : 401))
-                        .cacheControl(CacheControl.noCache())
-                        .body(getStream("\"Insufficient rights (" + vi.access + ")\""));
+                        .cacheControl(CacheControl.noStore())
+                        .body(toBytes("\"Insufficient rights (" + vi.access + ")\""));
             }
         }
         final Canvas res = ManifestService.getCanvasForIdentifier(id, vi, imgSeqNum, id.getImageGroupId(),
                 imageInfoList);
-        if (vi.access == AccessType.OPEN) {
-            return ResponseEntity.status(HttpStatus.OK)
-                    .cacheControl(CacheControl
-                            .maxAge(Long.parseLong(AuthProps.getProperty("max-age")), TimeUnit.SECONDS).cachePublic())
-                    .body(getStream(res));
-        } else {
-            return ResponseEntity.status(HttpStatus.OK)
-                    .cacheControl(CacheControl
-                            .maxAge(Long.parseLong(AuthProps.getProperty("max-age")), TimeUnit.SECONDS).cachePrivate())
-                    .body(getStream(res));
-        }
+        final Scope scope = HttpCachePolicy.scopeFor(vi.access, statusShortName, vi.restrictedInChina);
+        return HttpCachePolicy.ok(toBytes(res), scope, req);
     }
 
     @RequestMapping(value = "/il/v:{volumeId}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<Object> getImageList(@PathVariable String volumeId, HttpServletRequest request,
+    public ResponseEntity<byte[]> getImageList(@PathVariable String volumeId, HttpServletRequest request,
             HttpServletResponse resp) throws BDRCAPIException {
         resp.setContentType("application/json;charset=UTF-8");
         ImageGroupInfo vi;
@@ -463,10 +436,11 @@ public class IIIFPresentationService {
         } catch (InterruptedException | ExecutionException e) {
             throw new BDRCAPIException(404, AppConstants.GENERIC_IDENTIFIER_ERROR, e);
         }
-        return ResponseEntity
-                .status(HttpStatus.OK).cacheControl(CacheControl
-                        .maxAge(Long.parseLong(AuthProps.getProperty("max-age")), TimeUnit.SECONDS).cachePublic())
-                .body(imageInfoList.list);
+        try {
+            return HttpCachePolicy.ok(IMAGELIST_MAPPER.writeValueAsBytes(imageInfoList.list), Scope.PUBLIC, request);
+        } catch (JsonProcessingException e) {
+            throw new BDRCAPIException(500, AppConstants.GENERIC_APP_ERROR_CODE, e);
+        }
     }
 
     public static String getLocalName(final String st) {
@@ -477,7 +451,7 @@ public class IIIFPresentationService {
     }
 
     @RequestMapping(value = "/bvm/ig:{resourceQname}", method = RequestMethod.GET, produces = MediaType.APPLICATION_JSON_UTF8_VALUE)
-    public ResponseEntity<StreamingResponseBody> getImageInfoFile(@PathVariable String resourceQname,
+    public ResponseEntity<byte[]> getImageInfoFile(@PathVariable String resourceQname,
             HttpServletRequest request, HttpServletResponse resp) throws BDRCAPIException {
         if (!resourceQname.startsWith("bdr:I"))
             throw new BDRCAPIException(404, AppConstants.GENERIC_APP_ERROR_CODE, "no resource " + resourceQname);
@@ -490,10 +464,9 @@ public class IIIFPresentationService {
         if (bvm == null) {
             throw new BDRCAPIException(404, AppConstants.GENERIC_IDENTIFIER_ERROR, "resource not available");
         }
-        return ResponseEntity
-                .status(HttpStatus.OK).contentType(MediaType.APPLICATION_JSON_UTF8).cacheControl(CacheControl
-                        .maxAge(Long.parseLong(AuthProps.getProperty("max-age")), TimeUnit.SECONDS).cachePublic())
-                .body(getStream(bvm, BVMService.om));
+        final byte[] body = toBytes(bvm, BVMService.om);
+        return HttpCachePolicy.apply(ResponseEntity.ok(), Scope.PUBLIC, request).contentType(MediaType.APPLICATION_JSON_UTF8)
+                .eTag(HttpCachePolicy.weakETag(body)).body(body);
     }
 
     public static String getTwoLettersBucket(String st) {
@@ -591,17 +564,16 @@ public class IIIFPresentationService {
         return st.substring(st.lastIndexOf("/") + 1);
     }
 
-    private StreamingResponseBody getStream(Object obj, ObjectMapper om) {
-        final StreamingResponseBody stream = new StreamingResponseBody() {
-            @Override
-            public void writeTo(final OutputStream os) throws IOException {
-                om.writer().writeValue(os, obj);
-            }
-        };
-        return stream;
+    // bodies are serialized before the response is sent so that they can have an ETag
+    private static byte[] toBytes(Object obj, ObjectMapper om) throws BDRCAPIException {
+        try {
+            return om.writer().writeValueAsBytes(obj);
+        } catch (JsonProcessingException e) {
+            throw new BDRCAPIException(500, AppConstants.GENERIC_APP_ERROR_CODE, e);
+        }
     }
 
-    private StreamingResponseBody getStream(Object obj) {
-        return getStream(obj, AppConstants.IIIFMAPPER);
+    private static byte[] toBytes(Object obj) throws BDRCAPIException {
+        return toBytes(obj, AppConstants.IIIFMAPPER);
     }
 }
