@@ -74,7 +74,7 @@ public class IIIFPresAuthFilter implements Filter {
                         // Getting his profile
                         validation = new TokenValidation(token);
                         prof = validation.getUser();
-                        log.debug("validation is {}", validation);
+                        log.debug("token present: true, source: header, valid: {}", validation.isValid());
                         log.debug("profile is {}", prof);
                     }
                     if (isSecuredEndpoint) {
@@ -118,10 +118,21 @@ public class IIIFPresAuthFilter implements Filter {
             return null;
         }
         if (!header.startsWith("Bearer ")) {
-            log.error("invalid Authorization header: {}", header);
+            log.error("Authorization header present but not using the Bearer scheme, scheme: {}", knownScheme(header));
             return null;
         }
         return header.substring(7);
+    }
+
+    // only a fixed list of names is logged: the header may be a bare credential
+    static String knownScheme(final String header) {
+        final int sp = header.indexOf(' ');
+        final String scheme = sp < 0 ? "" : header.substring(0, sp);
+        for (final String known : new String[] { "Basic", "Bearer", "bearer", "Digest", "XBdrcKey" }) {
+            if (known.equals(scheme))
+                return known;
+        }
+        return sp < 0 ? "none" : "other";
     }
 
 }
