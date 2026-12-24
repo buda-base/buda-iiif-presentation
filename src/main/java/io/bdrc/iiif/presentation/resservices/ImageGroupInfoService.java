@@ -54,8 +54,12 @@ public class ImageGroupInfoService extends ConcurrentResourceService<ImageGroupI
 				}
 				final QuerySolution sol = res.next();
 				resVolumeInfo = new ImageGroupInfo(sol, volumeId);
-				if (res.hasNext()) {
-					throw new BDRCAPIException(500, GENERIC_APP_ERROR_CODE, "more than one volume found in the database for " + volumeId + ", this shouldn't happen");
+				while (res.hasNext()) {
+					final QuerySolution otherSol = res.next();
+					if (!resVolumeInfo.imageInstanceUri.equals(otherSol.getResource("iinstanceId").getURI())) {
+						throw new BDRCAPIException(500, GENERIC_APP_ERROR_CODE, "more than one volume found in the database for " + volumeId + ", this shouldn't happen");
+					}
+					resVolumeInfo.addMultiValuedFromSolution(otherSol);
 				}
 			}
 		} catch (IOException | URISyntaxException ex) {

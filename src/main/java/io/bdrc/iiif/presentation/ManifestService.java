@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.web.util.UriUtils;
 
 import de.digitalcollections.iiif.model.ImageContent;
+import de.digitalcollections.iiif.model.MetadataEntry;
 import de.digitalcollections.iiif.model.Motivation;
 import de.digitalcollections.iiif.model.OtherContent;
 import de.digitalcollections.iiif.model.PropertyValue;
@@ -50,6 +51,7 @@ import io.bdrc.iiif.presentation.resmodels.ImageInfoList;
 import io.bdrc.iiif.presentation.resmodels.ImageInfoList.ImageInfo;
 import io.bdrc.iiif.presentation.resmodels.InstanceOutline;
 import io.bdrc.iiif.presentation.resmodels.LangString;
+import io.bdrc.iiif.presentation.resmodels.LicenseType;
 import io.bdrc.iiif.presentation.resmodels.Location;
 import io.bdrc.iiif.presentation.resmodels.PartInfo;
 import io.bdrc.iiif.presentation.resservices.BVMService;
@@ -75,6 +77,17 @@ public class ManifestService {
 
     public static Locale getLocaleFor(String lt) {
         return locales.computeIfAbsent(lt, x -> Locale.forLanguageTag(lt));
+    }
+
+    public static final PropertyValue scanInfoLabel = new PropertyValue();
+    static {
+        scanInfoLabel.addValue(getLocaleFor("en"), "Scan info");
+    }
+
+    public static void addRights(final Resource r, final String copyrightStatusUri, final List<LangString> scanInfo) {
+        r.addLicense(LicenseType.fromCopyrightStatus(copyrightStatusUri).getIIIFUri());
+        if (scanInfo != null && !scanInfo.isEmpty())
+            r.addMetadata(new MetadataEntry(scanInfoLabel, getPropForLabels(scanInfo)));
     }
 
     public static PropertyValue getPropForLabels(List<LangString> labels) {
@@ -444,8 +457,7 @@ public class ManifestService {
         }
         final Manifest manifest = new Manifest(IIIFPresPrefix + id.getId() + "/manifest");
         manifest.setAttribution(attribution);
-        //if (vi.license != null)
-        //    manifest.addLicense(vi.license.getIIIFUri());
+        addRights(manifest, vi.copyrightStatusUri, vi.scanInfo);
         manifest.addLogo(IIIF_IMAGE_PREFIX + "static::logo.png/full/max/0/default.png");
         if (id.getSubType() == Identifier.MANIFEST_ID_VOLUMEID || id.getSubType() == Identifier.MANIFEST_ID_VOLUMEID_OUTLINE) {
             // if label is for the whole volume: first bvm, if none then image group info,

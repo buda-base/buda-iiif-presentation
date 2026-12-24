@@ -55,6 +55,8 @@ public class InstanceInfo extends PartInfo {
     public String imageInstanceQname = null;
     @JsonProperty("isVirtual")
     public boolean isVirtual = false;
+    @JsonProperty("copyrightStatus")
+    public String copyrightStatusUri = null;
 
     public InstanceInfo() {}
 
@@ -166,9 +168,13 @@ public class InstanceInfo extends PartInfo {
         
         this.parts = getParts(m, instance, null);
         this.labels = getLabels(m, instance);
+        this.copyrightStatusUri = ImageInstanceInfo.getCopyrightStatus(m, instance);
         
         final Resource linkTo = instance.getPropertyResourceValue(m.getProperty(BDO, "virtualLinkTo"));
         if (linkTo != null) {
+            if (this.copyrightStatusUri == null) {
+                this.copyrightStatusUri = ImageInstanceInfo.getCopyrightStatus(m, linkTo);
+            }
             this.linkToQname = "bdr:"+linkTo.getLocalName();
             final Resource linkToType = linkTo.getPropertyResourceValue(RDF.type);
             if (linkToType != null) {

@@ -35,4 +35,13 @@ public enum LicenseType {
         }
         return null;
       }
+
+    public static final String COPYRIGHT_PUBLIC_DOMAIN = "http://purl.bdrc.io/resource/CopyrightPublicDomain";
+
+    // anything not explicitly in the public domain (including no status) is considered in copyright
+    public static LicenseType fromCopyrightStatus(final String copyrightStatusUri) {
+        if (COPYRIGHT_PUBLIC_DOMAIN.equals(copyrightStatusUri))
+            return PUBLIC_DOMAIN;
+        return COPYRIGHTED;
+    }
 }

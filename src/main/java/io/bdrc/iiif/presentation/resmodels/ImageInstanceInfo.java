@@ -83,8 +83,35 @@ public class ImageInstanceInfo {
     public List<Location> locations = null;
     @JsonProperty("virtual")
     public boolean virtual = false;
+    @JsonProperty("copyrightStatus")
+    public String copyrightStatusUri = null;
+    @JsonProperty("scanInfo")
+    public List<LangString> scanInfo = null;
     
     public ImageInstanceInfo() {}
+
+    // in case of conflicting values, copyright wins
+    public static String getCopyrightStatus(final Model m, final Resource r) {
+        if (r == null)
+            return null;
+        String res = null;
+        final StmtIterator csItr = r.listProperties(m.getProperty(BDO, "copyrightStatus"));
+        while (csItr.hasNext()) {
+            final String cs = csItr.next().getResource().getURI();
+            if (res == null || !LicenseType.COPYRIGHT_PUBLIC_DOMAIN.equals(cs))
+                res = cs;
+        }
+        return res;
+    }
+
+    public static List<LangString> getScanInfo(final Model m, final Resource r) {
+        List<LangString> res = null;
+        final StmtIterator siItr = r.listProperties(m.getProperty(BDO, "scanInfo"));
+        while (siItr.hasNext()) {
+            res = ImageGroupInfo.addLangString(res, new LangString(siItr.next().getLiteral()));
+        }
+        return res;
+    }
     
     public static final Property adminAbout = ResourceFactory.createProperty(ADM+"adminAbout");
     
@@ -137,6 +164,14 @@ public class ImageInstanceInfo {
             rootImageInstance = iinstance;
         }
         this.virtual = iinstance.hasLiteral(m.getProperty(BDO, "virtualImageInstance"), true);
+        this.copyrightStatusUri = getCopyrightStatus(m, iinstance);
+        if (this.copyrightStatusUri == null)
+            this.copyrightStatusUri = getCopyrightStatus(m, rootImageInstance);
+        if (this.copyrightStatusUri == null)
+            this.copyrightStatusUri = getCopyrightStatus(m, reproducedInstance);
+        this.scanInfo = getScanInfo(m, iinstance);
+        if (this.scanInfo == null)
+            this.scanInfo = getScanInfo(m, rootImageInstance);
         final Resource iinstanceAdmin =  getAdminForResource(m, rootImageInstance);
         if (iinstanceAdmin == null) {
             throw new BDRCAPIException(500, GENERIC_APP_ERROR_CODE, "invalid model: no admin data for item");

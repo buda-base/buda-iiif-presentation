@@ -9,10 +9,10 @@ import java.net.URI;
 import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 import org.apache.jena.graph.Triple;
 import org.apache.jena.query.QuerySolution;
-import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Resource;
 import org.apache.jena.rdf.model.Statement;
@@ -41,8 +41,10 @@ public class ImageGroupInfo {
     public String instanceUri = null;
     @JsonProperty("imageInstanceUri")
     public String imageInstanceUri;
-    @JsonProperty("copyrightStatusLname")
-    public String copyrightStatusLname = "CopyrightPublicDomain";
+    @JsonProperty("copyrightStatus")
+    public String copyrightStatusUri = null;
+    @JsonProperty("scanInfo")
+    public List<LangString> scanInfo = null;
     @JsonProperty("pagesIntroTbrc")
     public Integer pagesIntroTbrc = 0;
     @JsonProperty("volumeNumber")
@@ -77,13 +79,7 @@ public class ImageGroupInfo {
         if (sol.contains("?ric")) {
             this.restrictedInChina = sol.get("?ric").asLiteral().getBoolean();
         }
-        if (sol.contains("?volumeLabel")) {
-            if (this.labels == null) {
-                this.labels = new ArrayList<>();
-            }
-            final Literal l = sol.get("?volumeLabel").asLiteral();
-            this.labels.add(new LangString(l)); 
-        }
+        addMultiValuedFromSolution(sol);
         if (sol.contains("?volumeNumber")) {
             this.volumeNumber = sol.get("?volumeNumber").asLiteral().getInt();
         }
@@ -101,6 +97,33 @@ public class ImageGroupInfo {
                 logger.error("problem converting sparql result to URI: " + manifestURIString, e);
             }
         }
+    }
+
+    // the volume info query returns one row per combination of multi-valued properties
+    public void addMultiValuedFromSolution(final QuerySolution sol) {
+        if (sol.contains("?volumeLabel")) {
+            this.labels = addLangString(this.labels, new LangString(sol.get("?volumeLabel").asLiteral()));
+        }
+        if (sol.contains("?scanInfo")) {
+            this.scanInfo = addLangString(this.scanInfo, new LangString(sol.get("?scanInfo").asLiteral()));
+        }
+        if (sol.contains("?copyrightStatus")) {
+            final String cs = sol.getResource("?copyrightStatus").getURI();
+            // in case of conflicting values, copyright wins
+            if (this.copyrightStatusUri == null || !LicenseType.COPYRIGHT_PUBLIC_DOMAIN.equals(cs))
+                this.copyrightStatusUri = cs;
+        }
+    }
+
+    public static List<LangString> addLangString(List<LangString> list, final LangString ls) {
+        if (list == null)
+            list = new ArrayList<>();
+        for (final LangString existing : list) {
+            if (existing.value.equals(ls.value) && Objects.equals(existing.language, ls.language))
+                return list;
+        }
+        list.add(ls);
+        return list;
     }
 
     private void fromModel(final Model m, String volumeId) throws BDRCAPIException {

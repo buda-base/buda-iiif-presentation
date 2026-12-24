@@ -191,12 +191,17 @@ public class CollectionService {
         return label;
     }
 
+    public static void addRights(final Collection c, final ImageInstanceInfo iiInf, final InstanceInfo iInf) {
+        if (iiInf != null)
+            ManifestService.addRights(c, iiInf.copyrightStatusUri, iiInf.scanInfo);
+        else
+            ManifestService.addRights(c, iInf == null ? null : iInf.copyrightStatusUri, null);
+    }
+
     public static Collection getCommonCollection(final Identifier id) {
         final Collection collection = new Collection(IIIFPresPrefix_coll + id.getId(), "Collection");
         collection.setAttribution(ManifestService.attribution);
         collection.setViewingHints(VIEWING_HINTS);
-        // TODO: use the actual license
-        collection.addLicense("https://creativecommons.org/publicdomain/mark/1.0/");
         collection.addLogo("https://s3.amazonaws.com/bdrcwebassets/prod/iiif-logo.png");
         return collection;
     }
@@ -222,8 +227,10 @@ public class CollectionService {
             // TODO: exception of wi.parts == null ? currently an empty collection is
             // returned
             logger.error("returning empty collection");
+            addRights(collection, null, iInf);
             return collection;
         }
+        addRights(collection, iiInf, iInf);
         VolumeInfoSmall vis = iiInf.getImageGroup(id.imageGroupId);
         if (vis == null || vis.volumeNumber == null) {
             throw new BDRCAPIException(404, GENERIC_APP_ERROR_CODE, "can't find image group (or volume number of) "+id.imageGroupId);
@@ -284,6 +291,7 @@ public class CollectionService {
                 throw new BDRCAPIException(500, GENERIC_APP_ERROR_CODE, e);
             }
         }
+        addRights(collection, iiInf, iInf);
         collection.setLabel(getLabels(id.getInstanceId(), iInf.labels));
         if (iInf.parts != null) {
             if (iInf.needsPerVolumeSubsections() && iiInf != null && iiInf.volumes != null && iiInf.volumes.size() > 1) {
@@ -351,6 +359,7 @@ public class CollectionService {
             throw new BDRCAPIException(500, GENERIC_APP_ERROR_CODE, e);
         }
         logger.info("building item collection for ID {}", id.getId());
+        addRights(collection, ii, wi);
         collection.addLabel(id.getImageInstanceId());
         if (ii.locations != null) {
             // case of an image instance with location
