@@ -43,6 +43,11 @@ public class RightsTest {
     }
 
     @Test
+    public void accessIsRead() throws BDRCAPIException {
+        assertEquals(AccessType.OPEN, iiInfo("", "").access);
+    }
+
+    @Test
     public void mwStatusIsUsed() throws BDRCAPIException {
         assertEquals(PD, license(iiInfo("; bdo:copyrightStatus bdr:CopyrightPublicDomain", "")));
         assertEquals(INC, license(iiInfo("; bdo:copyrightStatus bdr:CopyrightInCopyright", "")));

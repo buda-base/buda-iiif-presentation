@@ -191,6 +191,7 @@ public class ImageInstanceInfo {
         }
         if (iinstanceAccess == null)
             throw new BDRCAPIException(500, GENERIC_APP_ERROR_CODE, "invalid model: no access");
+        this.access = AccessType.fromString(iinstanceAccess.getURI());
 
         final StmtIterator volumesItr = rootImageInstance.listProperties(m.getProperty(BDO, "instanceHasVolume"));
         if (!volumesItr.hasNext())
